@@ -15,10 +15,19 @@
 <style>
   html, body { margin: 0; height: 100%; background: #0F0F0F; }
   iframe { border: 0; width: 100%; height: 100%; display: block; }
+  /* launch screen: shows the moment the icon is tapped, until the app says it has clips on screen */
+  #launch { position: fixed; inset: 0; z-index: 9; background: #0F0F0F; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; transition: opacity .35s ease; }
+  #launch.gone { opacity: 0; pointer-events: none; }
+  #launch img { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 10px 40px rgba(220, 38, 38, .25); }
+  #launch .bar { width: 140px; height: 4px; border-radius: 4px; background: #27272a; overflow: hidden; position: relative; }
+  #launch .bar::after { content: ''; position: absolute; top: 0; bottom: 0; width: 40%; border-radius: 4px; background: #dc2626; animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { 0% { left: -40%; } 100% { left: 100%; } }
+  @media (prefers-reduced-motion: reduce) { #launch .bar::after { animation: none; left: 30%; } }
 </style>
 </head>
 <body>
 <!-- Replace AKfycbylZdGwfx5mdIPfuRa37BVgr7Qlc_ZOtlqSRfN5xPjXeM9OBWRU6Ryn4eZrdC_GbcMpqw with the ID from your Apps Script web app URL -->
+<div id="launch" role="status" aria-label="Loading WakeFlix"><img src="icon-192.png" alt=""><div class="bar"></div></div>
 <iframe id="app" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
 <script>
 /* This page tells the app who is using it, with no login. Two ways, best first:
@@ -36,11 +45,24 @@
   save();
   var f = document.getElementById('app');
   f.src = BASE + '?wd=' + encodeURIComponent(s.d) + (s.r ? '&r=' + encodeURIComponent(s.r) : '') + (s.n ? '&wn=' + encodeURIComponent(s.n) : '');
+  /* A copy of the app's data (clips, photos, crew), kept here because iPhone wipes the app's own storage every launch
+     from the icon. The app asks for it as it starts, so clips show at once while the fresh data loads behind them. */
+  var CACHE = 'wf_data_v1', launch = document.getElementById('launch');
+  function hideLaunch() { if (launch && !launch.classList.contains('gone')) { launch.classList.add('gone'); setTimeout(function () { launch.style.display = 'none'; }, 400); } }
+  setTimeout(hideLaunch, 12000);   // never stuck on the launch screen
+  f.addEventListener('load', function () { setTimeout(hideLaunch, 6000); });   // an older app that doesn't say it's ready
   window.addEventListener('message', function (ev) {
     var d = ev.data;
-    if (!d || d.wf !== 'id' || !/(^https:\/\/script\.google\.com$|\.googleusercontent\.com$)/.test(ev.origin)) return;
-    if (typeof d.n === 'string' && d.n && d.n.length <= 40) s.n = d.n;   // the phone id stays as this page made it
-    save();
+    if (!d || typeof d.wf !== 'string' || !/(^https:\/\/script\.google\.com$|\.googleusercontent\.com$)/.test(ev.origin)) return;
+    if (d.wf === 'id') {
+      if (typeof d.n === 'string' && d.n && d.n.length <= 40) s.n = d.n;   // the phone id stays as this page made it
+      save();
+    } else if (d.wf === 'cache-get') {
+      var json = ''; try { json = localStorage.getItem(CACHE) || ''; } catch (e) {}
+      try { ev.source.postMessage({ wf: 'cache', json: json }, ev.origin); } catch (e) {}
+    } else if (d.wf === 'cache-put' && typeof d.json === 'string' && d.json.length < 4500000) {
+      try { localStorage.setItem(CACHE, d.json); } catch (e) { try { localStorage.removeItem(CACHE); } catch (e2) {} }   // too big for this phone: just go without
+    } else if (d.wf === 'ready') hideLaunch();
   });
 })();
 </script>
