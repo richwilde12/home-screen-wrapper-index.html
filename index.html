@@ -63,7 +63,63 @@
     } else if (d.wf === 'cache-put' && typeof d.json === 'string' && d.json.length < 4500000) {
       try { localStorage.setItem(CACHE, d.json); } catch (e) { try { localStorage.removeItem(CACHE); } catch (e2) {} }   // too big for this phone: just go without
     } else if (d.wf === 'ready') hideLaunch();
+    else if (d.wf === 'awake') { wantAwake = !!d.on; awake(); }
+    else if (d.wf === 'up-save') upSave(d);
+    else if (d.wf === 'up-done' && okKey(d.key)) upTx('readwrite', function (st) { st.delete(d.key); }).catch(function () {});
+    else if (d.wf === 'up-list') upList().then(function (items) { try { ev.source.postMessage({ wf: 'up-list', items: items }, ev.origin); } catch (e) {} });
   });
+
+  /* Keep the screen on while the app is uploading (the app asks; this page holds the lock, because the app's own
+     frame isn't allowed to). Asked for again when the app comes back on screen, as the phone drops it when you leave. */
+  var wantAwake = false, lock = null;
+  function awake() {
+    if (!('wakeLock' in navigator)) return;
+    if (wantAwake && !lock && document.visibilityState === 'visible') {
+      navigator.wakeLock.request('screen').then(function (l) { lock = l; l.addEventListener('release', function () { lock = null; }); }, function () {});
+    } else if (!wantAwake && lock) { try { lock.release(); } catch (e) {} lock = null; }
+  }
+  document.addEventListener('visibilitychange', awake);
+
+  /* Clips still uploading are kept here (this page's storage lasts; the app's is wiped) until the app says they're
+     saved. If the app was closed mid-upload, it asks for them next time it opens and finishes them. Kept 7 days at
+     most: that's how long Drive holds a half-finished upload. */
+  var UPDB = null, WEEK = 7 * 24 * 3600 * 1000;
+  function okKey(k) { return typeof k === 'string' && /^[A-Za-z0-9_-]{4,40}$/.test(k); }
+  function upDb() {
+    return new Promise(function (res, rej) {
+      if (UPDB) return res(UPDB);
+      if (!window.indexedDB) return rej(new Error('no storage'));
+      var r = indexedDB.open('wf-uploads', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('up', { keyPath: 'key' }); };
+      r.onsuccess = function () { UPDB = r.result; res(UPDB); };
+      r.onerror = function () { rej(r.error); };
+    });
+  }
+  function upTx(mode, fn) {
+    return upDb().then(function (db) {
+      return new Promise(function (res, rej) {
+        var t = db.transaction('up', mode), out = fn(t.objectStore('up'));
+        t.oncomplete = function () { res(out && out.result); };
+        t.onerror = t.onabort = function () { rej(t.error); };
+      });
+    });
+  }
+  function upSave(d) {
+    if (!okKey(d.key) || typeof d.url !== 'string' || d.url.indexOf('https://www.googleapis.com/upload/drive/') !== 0) return;
+    if (!(d.file instanceof Blob) || !d.file.size || d.file.size > 2147483648 || !d.meta || typeof d.meta !== 'object') return;
+    upTx('readwrite', function (st) { st.put({ key: d.key, url: d.url, file: d.file, meta: d.meta, when: Number(d.when) || Date.now() }); })
+      .catch(function () {});   // not enough room on this phone: the upload just carries on without the safety copy
+  }
+  function upList() {
+    return upTx('readonly', function (st) { return st.getAll(); }).then(function (items) {
+      var now = Date.now(), keep = [];
+      (items || []).forEach(function (it) {
+        if (it && now - (it.when || 0) < WEEK) keep.push(it);
+        else if (it) upTx('readwrite', function (st) { st.delete(it.key); }).catch(function () {});
+      });
+      return keep;
+    }).catch(function () { return []; });
+  }
 })();
 </script>
 </body>
