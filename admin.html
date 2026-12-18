@@ -88,25 +88,33 @@
   }
 
   // Unlock: admin sends a fresh challenge; a tap here asks Face ID; the signed answer goes back to admin to check.
-  var unlockReq = null;
+  // iPhone allows one passkey request per app launch without a tap, so Face ID is asked for straight away (one step:
+  // Apple's "Use Passkey"). If that's refused or cancelled, the "Unlock with Face ID" button appears for a tapped try.
+  var unlockReq = null, autoTried = false;
   function showUnlock(ev, d) {
     unlockReq = { ev: ev, d: d }; waiting = true;
     $('launch-bar').style.display = 'none'; $('unlock').classList.add('on'); $('unlock-msg').textContent = d.msg || '';
     launch.style.display = ''; launch.classList.remove('gone');
+    if (!autoTried) { autoTried = true; $('unlock-go').style.visibility = 'hidden'; askFaceId(true); }
   }
-  function endUnlock(msg) {
-    var r = unlockReq; unlockReq = null; waiting = false;
-    $('unlock').classList.remove('on'); $('launch-bar').style.display = '';
-    if (r) reply(r.ev, msg);
-  }
-  $('unlock-go').onclick = function () {
+  function askFaceId(auto) {
     if (!unlockReq) return;
     var d = unlockReq.d; $('unlock-msg').textContent = '';
     navigator.credentials.get({ publicKey: { challenge: unb64u(d.challenge), rpId: location.hostname, allowCredentials: [{ type: 'public-key', id: unb64u(d.id) }], userVerification: 'required', timeout: 60000 } })
       .then(function (c) {
         endUnlock({ wf: 'adm-pk-got', ok: true, cred: { id: b64u(c.rawId), clientDataJSON: b64u(c.response.clientDataJSON), authenticatorData: b64u(c.response.authenticatorData), signature: b64u(c.response.signature) } });
-      }).catch(function (e) { $('unlock-msg').textContent = why(e) + ' Try again, or use your passphrase.'; });
-  };
+      }).catch(function (e) {
+        $('unlock-go').style.visibility = '';
+        if (!auto) $('unlock-msg').textContent = why(e) + ' Try again, or use your passphrase.';
+      });
+  }
+  function endUnlock(msg) {
+    var r = unlockReq; unlockReq = null; waiting = false;
+    $('unlock-go').style.visibility = '';
+    $('unlock').classList.remove('on'); $('launch-bar').style.display = '';
+    if (r) reply(r.ev, msg);
+  }
+  $('unlock-go').onclick = function () { askFaceId(false); };
   $('unlock-pass').onclick = function () { endUnlock({ wf: 'adm-pk-got', ok: false, skip: true }); };
 
   // Turn on: admin asks after a passphrase sign-in (or from Settings); one tap here makes the passkey.
